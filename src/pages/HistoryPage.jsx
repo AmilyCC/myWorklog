@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useDrive } from '../hooks/useDrive'
 import { useAuth } from '../contexts/AuthContext'
 import { dateFromFilename, parseJournalMd, toDateStr } from '../utils/journalUtils'
@@ -15,6 +15,7 @@ function newJournalTemplate(date) {
 }
 
 function Calendar({ year, month, markedDates, selected, onSelect, onYearMonth }) {
+  const [pickerOpen, setPickerOpen] = useState(false)
   const firstDay = new Date(year, month, 1).getDay()
   const daysInMonth = new Date(year, month + 1, 0).getDate()
   const today = toDateStr()
@@ -27,23 +28,57 @@ function Calendar({ year, month, markedDates, selected, onSelect, onYearMonth })
   const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
   const years = Array.from({ length: 2035 - 2024 + 1 }, (_, i) => 2024 + i)
 
+  const goPrevMonth = () => onYearMonth(month === 0 ? year - 1 : year, month === 0 ? 11 : month - 1)
+  const goNextMonth = () => onYearMonth(month === 11 ? year + 1 : year, month === 11 ? 0 : month + 1)
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-4">
-      <div className="flex items-center gap-2 mb-3">
-        <select
-          value={year}
-          onChange={e => onYearMonth(Number(e.target.value), month)}
-          className="flex-1 text-sm border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary-300"
+      <div className="flex items-center justify-between mb-3">
+        <button
+          onClick={goPrevMonth}
+          aria-label="上一個月"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition"
         >
-          {years.map(y => <option key={y} value={y}>{y} 年</option>)}
-        </select>
-        <select
-          value={month}
-          onChange={e => onYearMonth(year, Number(e.target.value))}
-          className="flex-1 text-sm border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary-300"
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+
+        {pickerOpen ? (
+          <div className="flex items-center gap-1">
+            <select
+              value={year}
+              onChange={e => { onYearMonth(Number(e.target.value), month); setPickerOpen(false) }}
+              className="text-sm border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-primary-300"
+            >
+              {years.map(y => <option key={y} value={y}>{y} 年</option>)}
+            </select>
+            <select
+              value={month}
+              onChange={e => { onYearMonth(year, Number(e.target.value)); setPickerOpen(false) }}
+              className="text-sm border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-primary-300"
+            >
+              {MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}
+            </select>
+          </div>
+        ) : (
+          <button
+            onClick={() => setPickerOpen(true)}
+            className="text-sm font-semibold text-slate-700 hover:text-primary-600 transition px-2 py-1 rounded-lg hover:bg-primary-50"
+          >
+            {year} 年 {month + 1} 月
+          </button>
+        )}
+
+        <button
+          onClick={goNextMonth}
+          aria-label="下一個月"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition"
         >
-          {MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}
-        </select>
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
       </div>
       <div className="grid grid-cols-7 gap-1 mb-1">
         {DAYS.map(d => <div key={d} className="text-center text-xs text-slate-400 py-1">{d}</div>)}
@@ -72,6 +107,105 @@ function Calendar({ year, month, markedDates, selected, onSelect, onYearMonth })
           )
         })}
       </div>
+    </div>
+  )
+}
+
+function DatePicker({ value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const [viewYear, setViewYear] = useState(() => Number(value.slice(0, 4)))
+  const [viewMonth, setViewMonth] = useState(() => Number(value.slice(5, 7)) - 1)
+  const wrapRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    setViewYear(Number(value.slice(0, 4)))
+    setViewMonth(Number(value.slice(5, 7)) - 1)
+  }, [open])
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  const firstDay = new Date(viewYear, viewMonth, 1).getDay()
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+  const cells = []
+  for (let i = 0; i < firstDay; i++) cells.push(null)
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d)
+  const fmt = (d) => `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  const DAYS = ['日', '一', '二', '三', '四', '五', '六']
+  const today = toDateStr()
+
+  const goPrevMonth = () => viewMonth === 0
+    ? (setViewYear(y => y - 1), setViewMonth(11))
+    : setViewMonth(m => m - 1)
+  const goNextMonth = () => viewMonth === 11
+    ? (setViewYear(y => y + 1), setViewMonth(0))
+    : setViewMonth(m => m + 1)
+
+  return (
+    <div className="relative inline-block" ref={wrapRef}>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="flex items-center gap-2 text-sm border border-slate-200 rounded-xl px-3 py-2 hover:border-primary-300 focus:outline-none focus:ring-2 focus:ring-primary-300 transition text-slate-700"
+      >
+        <svg className="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
+        </svg>
+        <span>{value}</span>
+      </button>
+
+      {open && (
+        <div className="absolute z-10 mt-2 bg-white rounded-2xl border border-slate-200 shadow-lg p-3 w-64">
+          <div className="flex items-center justify-between mb-2">
+            <button
+              type="button" onClick={goPrevMonth} aria-label="上一個月"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <span className="text-sm font-semibold text-slate-700">{viewYear} 年 {viewMonth + 1} 月</span>
+            <button
+              type="button" onClick={goNextMonth} aria-label="下一個月"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 mb-1">
+            {DAYS.map(d => <div key={d} className="text-center text-xs text-slate-400 py-1">{d}</div>)}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map((d, i) => {
+              if (!d) return <div key={i} />
+              const dateStr = fmt(d)
+              const isSelected = value === dateStr
+              const isToday = dateStr === today
+              return (
+                <button
+                  key={i} type="button"
+                  onClick={() => { onChange(dateStr); setOpen(false) }}
+                  className={`aspect-square rounded-lg text-sm flex items-center justify-center transition
+                    ${isSelected ? 'bg-primary-600 text-white font-medium' : 'text-slate-700 hover:bg-primary-50'}
+                    ${isToday && !isSelected ? 'ring-2 ring-primary-400' : ''}
+                  `}
+                >
+                  {d}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -331,11 +465,7 @@ export default function HistoryPage() {
             </div>
             <div className="mb-3">
               <label className="text-xs text-slate-500 block mb-1">日期</label>
-              <input
-                type="date" value={newDate}
-                onChange={e => handleNewDateChange(e.target.value)}
-                className="text-sm border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary-300"
-              />
+              <DatePicker value={newDate} onChange={handleNewDateChange} />
             </div>
             <textarea
               value={newMd} onChange={e => setNewMd(e.target.value)}
