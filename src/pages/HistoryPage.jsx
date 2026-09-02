@@ -19,12 +19,25 @@ function Calendar({ year, month, markedDates, selected, onSelect, onYearMonth })
   const [pickerOpen, setPickerOpen] = useState(false)
   const firstDay = new Date(year, month, 1).getDay()
   const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const prevDaysInMonth = new Date(year, month, 0).getDate()
   const today = toDateStr()
-  const cells = []
-  for (let i = 0; i < firstDay; i++) cells.push(null)
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d)
+  const prevYM = month === 0 ? { y: year - 1, m: 11 } : { y: year, m: month - 1 }
+  const nextYM = month === 11 ? { y: year + 1, m: 0 } : { y: year, m: month + 1 }
 
-  const fmt = (d) => `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  // 日曆格子連著鄰月頭尾幾天一起顯示，感覺像一條連續的日期帶，而不是每月硬切
+  const cells = []
+  for (let i = 0; i < firstDay; i++) {
+    cells.push({ d: prevDaysInMonth - firstDay + 1 + i, y: prevYM.y, m: prevYM.m, adjacent: true })
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    cells.push({ d, y: year, m: month, adjacent: false })
+  }
+  const totalCells = Math.ceil(cells.length / 7) * 7
+  for (let d = 1; cells.length < totalCells; d++) {
+    cells.push({ d, y: nextYM.y, m: nextYM.m, adjacent: true })
+  }
+
+  const fmt = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
   const DAYS = ['日', '一', '二', '三', '四', '五', '六']
   const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
   const years = Array.from({ length: 2035 - 2024 + 1 }, (_, i) => 2024 + i)
@@ -85,25 +98,32 @@ function Calendar({ year, month, markedDates, selected, onSelect, onYearMonth })
         {DAYS.map(d => <div key={d} className="text-center text-xs text-slate-400 py-1">{d}</div>)}
       </div>
       <div className="grid grid-cols-7 gap-1">
-        {cells.map((d, i) => {
-          if (!d) return <div key={i} />
-          const dateStr = fmt(d)
+        {cells.map((cell, i) => {
+          const dateStr = fmt(cell.y, cell.m, cell.d)
           const hasEntry = markedDates.has(dateStr)
           const isSelected = selected === dateStr
           const isToday = dateStr === today
+          // 鄰月的格子永遠可點：有日誌就直接開，沒有就只是把日曆切到那個月
+          const clickable = cell.adjacent || hasEntry
           return (
             <button
               key={i}
-              onClick={() => hasEntry && onSelect(dateStr)}
+              onClick={() => {
+                if (!clickable) return
+                if (cell.adjacent) onYearMonth(cell.y, cell.m)
+                if (hasEntry) onSelect(dateStr)
+              }}
               className={`aspect-square rounded-lg text-sm flex flex-col items-center justify-center transition
                 ${isSelected ? 'bg-primary-600 text-white' : ''}
-                ${!isSelected && hasEntry ? 'bg-primary-50 text-primary-700 hover:bg-primary-100 cursor-pointer font-medium' : ''}
-                ${!isSelected && !hasEntry ? 'text-slate-300 cursor-default' : ''}
-                ${isToday && !isSelected ? 'ring-2 ring-primary-400' : ''}
+                ${!isSelected && hasEntry && !cell.adjacent ? 'text-slate-700 hover:bg-primary-50 cursor-pointer font-medium' : ''}
+                ${!isSelected && hasEntry && cell.adjacent ? 'text-slate-400 hover:bg-primary-50 hover:text-slate-600 cursor-pointer font-medium' : ''}
+                ${!isSelected && !hasEntry && !cell.adjacent ? 'text-slate-300 cursor-default' : ''}
+                ${!isSelected && !hasEntry && cell.adjacent ? 'text-slate-300 hover:bg-slate-50 hover:text-slate-400 cursor-pointer' : ''}
+                ${isToday ? 'ring-2 ring-primary-400' : ''}
               `}
             >
-              {d}
-              {hasEntry && <span className={`w-1 h-1 rounded-full mt-0.5 ${isSelected ? 'bg-primary-200' : 'bg-primary-400'}`} />}
+              {cell.d}
+              {hasEntry && <span className={`w-1 h-1 rounded-full mt-0.5 ${isSelected ? 'bg-primary-200' : cell.adjacent ? 'bg-primary-300' : 'bg-primary-400'}`} />}
             </button>
           )
         })}
@@ -313,6 +333,11 @@ export default function HistoryPage() {
   const [newMd, setNewMd]       = useState('')
 
   const markedDates = new Set(files.map(f => dateFromFilename(f.name)))
+  const sortedEntryDates = [...markedDates].sort()
+  const selectedIdx = selected ? sortedEntryDates.indexOf(selected) : -1
+  const prevEntryDate = selectedIdx > 0 ? sortedEntryDates[selectedIdx - 1] : null
+  const nextEntryDate = selectedIdx >= 0 && selectedIdx < sortedEntryDates.length - 1
+    ? sortedEntryDates[selectedIdx + 1] : null
 
   const refresh = useCallback(() => {
     listJournals().then(setFiles).catch(console.error)
@@ -411,6 +436,11 @@ export default function HistoryPage() {
   }
 
   async function selectDate(date) {
+    // 選到的日期不在目前顯示的月份時，日曆也跟著切過去
+    const [y, m] = date.split('-').map(Number)
+    setYear(y)
+    setMonth(m - 1)
+
     setSelected(date)
     setCreating(false)
     setEditing(false)
@@ -550,12 +580,38 @@ export default function HistoryPage() {
         {!creating && selected && !loading && content && (
           <>
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-              <div>
-                <p className="text-xs text-slate-400 mb-0.5 flex items-center gap-1.5">
-                  工作日誌
-                  {saving && <span className="text-primary-400">· 同步中...</span>}
-                </p>
-                <h2 className="font-bold text-slate-800 text-base">{selected}</h2>
+              <div className="flex items-center gap-1">
+                {!editing && (
+                  <button
+                    onClick={() => prevEntryDate && selectDate(prevEntryDate)}
+                    disabled={!prevEntryDate}
+                    title="上一篇日誌"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                )}
+                <div>
+                  <p className="text-xs text-slate-400 mb-0.5 flex items-center gap-1.5">
+                    工作日誌
+                    {saving && <span className="text-primary-400">· 同步中...</span>}
+                  </p>
+                  <h2 className="font-bold text-slate-800 text-base">{selected}</h2>
+                </div>
+                {!editing && (
+                  <button
+                    onClick={() => nextEntryDate && selectDate(nextEntryDate)}
+                    disabled={!nextEntryDate}
+                    title="下一篇日誌"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                )}
               </div>
               <div className="flex gap-2">
                 {!editing ? (
