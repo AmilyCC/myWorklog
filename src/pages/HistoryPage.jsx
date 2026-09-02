@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useDrive } from '../hooks/useDrive'
 import { useAuth } from '../contexts/AuthContext'
-import { dateFromFilename, parseJournalMd, toDateStr } from '../utils/journalUtils'
+import { dateFromFilename, journalFilename, parseJournalMd, toDateStr } from '../utils/journalUtils'
+import { getCache, setCache } from '../utils/cache'
 
 function newJournalTemplate(date) {
   return `# 工作日誌 ${date}
@@ -296,7 +297,8 @@ export default function HistoryPage() {
   const now = new Date()
   const [year, setYear]         = useState(now.getFullYear())
   const [month, setMonth]       = useState(now.getMonth())
-  const [files, setFiles]       = useState([])
+  // 先用上次快取的日誌清單顯示月曆標記，背景再抓新資料靜默更新
+  const [files, setFiles]       = useState(() => getCache('files') || [])
   const [selected, setSelected] = useState(null)
   const [content, setContent]   = useState(null)
   const [parsed, setParsed]     = useState(null)
@@ -317,6 +319,28 @@ export default function HistoryPage() {
   }, [listJournals])
 
   useEffect(() => { refresh() }, [refresh])
+
+  // 背景預先載入「目前顯示月份」裡還沒快取過的日誌內容，
+  // 這樣使用者點開某一天時大機率已經是快取好的，不用等 API
+  useEffect(() => {
+    const ym = `${year}-${String(month + 1).padStart(2, '0')}`
+    const toPrefetch = files
+      .map(f => dateFromFilename(f.name))
+      .filter(d => d.slice(0, 7) === ym && getCache(`entry_${d}`) == null)
+
+    if (toPrefetch.length === 0) return
+    let cancelled = false
+    let next = 0
+    async function worker() {
+      while (!cancelled && next < toPrefetch.length) {
+        const date = toPrefetch[next++]
+        await loadJournal(date).catch(() => {})
+      }
+    }
+    // 限制同時 3 條，避免一次炸出過多請求
+    Promise.all(Array.from({ length: Math.min(3, toPrefetch.length) }, worker))
+    return () => { cancelled = true }
+  }, [files, year, month, loadJournal])
 
   // Token 即將過期觸發 redirect 前，持續把草稿存入 sessionStorage
   useEffect(() => {
@@ -359,25 +383,49 @@ export default function HistoryPage() {
   async function handleCreate() {
     if (!newDate || !newMd.trim()) return
     if (markedDates.has(newDate) && !confirm(`${newDate} 已有日誌，確定覆蓋？`)) return
+    const date = newDate
+    const mdToSave = newMd
+
+    // 樂觀更新：畫面立刻切到檢視模式、月曆先標記這天，不等 API 回來才有反應
+    setCreating(false)
+    setSelected(date)
+    setContent(mdToSave)
+    setParsed(parseJournalMd(mdToSave))
+    setCache(`entry_${date}`, mdToSave)
+    setFiles(prev => prev.some(f => dateFromFilename(f.name) === date)
+      ? prev
+      : [...prev, { id: `optimistic-${date}`, name: journalFilename(date), modifiedTime: new Date().toISOString() }]
+    )
+
     setSaving(true)
     try {
-      await saveJournal(newDate, newMd)
-      await syncJournalHighlights(newDate, newMd)
-      await refresh()
-      setCreating(false)
-      setSelected(newDate)
-      setContent(newMd)
-      setParsed(parseJournalMd(newMd))
-    } catch (e) { alert('儲存失敗：' + e.message) }
-    finally { setSaving(false) }
+      // 日誌檔與履歷亮點檔互不依賴，平行寫入
+      await Promise.all([
+        saveJournal(date, mdToSave),
+        syncJournalHighlights(date, mdToSave),
+      ])
+      refresh() // 背景把真正的檔案清單換回來，不擋畫面
+    } catch (e) {
+      alert(`儲存失敗，內容還沒真的存進 Google Drive：${e.message}\n請重新整理後再試一次。`)
+    } finally { setSaving(false) }
   }
 
   async function selectDate(date) {
     setSelected(date)
     setCreating(false)
     setEditing(false)
-    setLoading(true)
     setCalOpen(false)
+
+    // 有快取就先顯示舊內容，不用空白轉圈，背景再抓新的靜默更新
+    const cached = getCache(`entry_${date}`)
+    if (cached != null) {
+      setContent(cached)
+      setParsed(parseJournalMd(cached))
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
+
     try {
       const md = await loadJournal(date)
       setContent(md)
@@ -388,17 +436,27 @@ export default function HistoryPage() {
 
   async function handleSave() {
     if (!selected) return
+    const date = selected
+    const mdToSave = editMd
+
+    // 樂觀更新：畫面立刻切回檢視、顯示新內容，不等 API 回來才有反應
+    setContent(mdToSave)
+    setParsed(parseJournalMd(mdToSave))
+    setEditing(false)
+    setCache(`entry_${date}`, mdToSave)
+    sessionStorage.removeItem('draft_date')
+    sessionStorage.removeItem('draft_content')
+
     setSaving(true)
     try {
-      await saveJournal(selected, editMd)
-      await syncJournalHighlights(selected, editMd)
-      setContent(editMd)
-      setParsed(parseJournalMd(editMd))
-      setEditing(false)
-      sessionStorage.removeItem('draft_date')
-      sessionStorage.removeItem('draft_content')
-    } catch (e) { alert('儲存失敗：' + e.message) }
-    finally { setSaving(false) }
+      // 日誌檔與履歷亮點檔互不依賴，平行寫入
+      await Promise.all([
+        saveJournal(date, mdToSave),
+        syncJournalHighlights(date, mdToSave),
+      ])
+    } catch (e) {
+      alert(`儲存失敗，內容還沒真的存進 Google Drive：${e.message}\n請重新編輯後再試一次。`)
+    } finally { setSaving(false) }
   }
 
   async function handleDelete() {
@@ -493,7 +551,10 @@ export default function HistoryPage() {
           <>
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
               <div>
-                <p className="text-xs text-slate-400 mb-0.5">工作日誌</p>
+                <p className="text-xs text-slate-400 mb-0.5 flex items-center gap-1.5">
+                  工作日誌
+                  {saving && <span className="text-primary-400">· 同步中...</span>}
+                </p>
                 <h2 className="font-bold text-slate-800 text-base">{selected}</h2>
               </div>
               <div className="flex gap-2">

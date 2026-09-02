@@ -5,8 +5,14 @@ import {
   parseHighlightsMd, buildHighlightsMd,
   parseJournalMd, dateFromFilename,
 } from '../utils/journalUtils'
+import { getCache } from '../utils/cache'
 
 const CAT_STORAGE_KEY = 'highlight_categories'
+
+function getCachedHighlights() {
+  const md = getCache('highlights')
+  return md != null ? parseHighlightsMd(md) : []
+}
 
 function CategoryDropdown({ options, value, onChange, counts }) {
   const [open, setOpen] = useState(false)
@@ -64,8 +70,9 @@ function getStoredCategories() {
 
 export default function HighlightsPage() {
   const { loadHighlights, saveHighlights, listJournals, loadJournal } = useDrive()
-  const [highlights, setHighlights]     = useState([])
-  const [loading, setLoading]           = useState(true)
+  // 先用上次快取的亮點資料顯示，背景再抓新資料靜默更新
+  const [highlights, setHighlights]     = useState(getCachedHighlights)
+  const [loading, setLoading]           = useState(() => getCache('highlights') == null)
   const [scanning, setScanning]         = useState(false)
   const [scanMsg, setScanMsg]           = useState('')
   const [error, setError]               = useState('')
@@ -78,7 +85,8 @@ export default function HighlightsPage() {
   const [search, setSearch]             = useState('')
 
   const load = useCallback(() => {
-    setLoading(true)
+    // 有快取資料時畫面已經顯示了，背景更新不用再顯示轉圈
+    if (getCache('highlights') == null) setLoading(true)
     setError('')
     loadHighlights()
       .then(md => {

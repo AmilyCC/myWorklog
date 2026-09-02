@@ -40,10 +40,15 @@ export async function findJournalFile(token, rootId, date) {
   const yearMonth = date.slice(0, 7)
   const name = `工作日誌_${date}.md`
 
-  // 1. 找月份子資料夾
   const folderQ = `name='${yearMonth}' and '${rootId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`
-  const folderRes = await req(`${DRIVE_API}/files?q=${encodeURIComponent(folderQ)}&fields=files(id)`, {}, token)
-  const { files: folders } = await folderRes.json()
+  const rootQ = `name='${name}' and '${rootId}' in parents and trashed=false`
+
+  // 月份資料夾查詢與根目錄 fallback 查詢互不依賴，平行送出
+  const [folderRes, rootRes] = await Promise.all([
+    req(`${DRIVE_API}/files?q=${encodeURIComponent(folderQ)}&fields=files(id)`, {}, token),
+    req(`${DRIVE_API}/files?q=${encodeURIComponent(rootQ)}&fields=files(id,name)`, {}, token),
+  ])
+  const [{ files: folders }, { files: rootFiles }] = await Promise.all([folderRes.json(), rootRes.json()])
 
   if (folders.length > 0) {
     const folderId = folders[0].id
@@ -53,10 +58,7 @@ export async function findJournalFile(token, rootId, date) {
     if (files.length > 0) return { ...files[0], parentFolderId: folderId }
   }
 
-  // 2. fallback：根目錄
-  const rootQ = `name='${name}' and '${rootId}' in parents and trashed=false`
-  const rootRes = await req(`${DRIVE_API}/files?q=${encodeURIComponent(rootQ)}&fields=files(id,name)`, {}, token)
-  const { files: rootFiles } = await rootRes.json()
+  // fallback：根目錄（舊格式 / 未分類）
   if (rootFiles.length > 0) return { ...rootFiles[0], parentFolderId: rootId }
 
   return null
