@@ -331,6 +331,11 @@ export default function HistoryPage() {
   const [creating, setCreating] = useState(false)
   const [newDate, setNewDate]   = useState(toDateStr())
   const [newMd, setNewMd]       = useState('')
+  // 使用者正在手動切日期／存檔時，背景預抓要讓路，避免搶頻寬拖慢正式請求
+  const prefetchPaused = useRef(false)
+  // 記錄「最新一次點擊的日期」，連續快速切換時，較舊、後回來的請求要被丟棄，
+  // 不然回應順序跟點擊順序不一致時，畫面內容會跟標題對不上、看起來像在亂跳
+  const latestRequestRef = useRef(null)
 
   const markedDates = new Set(files.map(f => dateFromFilename(f.name)))
   const sortedEntryDates = [...markedDates].sort()
@@ -356,14 +361,18 @@ export default function HistoryPage() {
     if (toPrefetch.length === 0) return
     let cancelled = false
     let next = 0
+    const wait = (ms) => new Promise(r => setTimeout(r, ms))
     async function worker() {
       while (!cancelled && next < toPrefetch.length) {
+        // 有正式請求在跑（切日期／存檔）就先讓路，等它結束再繼續補抓
+        if (prefetchPaused.current) { await wait(300); continue }
         const date = toPrefetch[next++]
         await loadJournal(date).catch(() => {})
+        await wait(150) // 每抓完一筆喘一下，避免持續佔用連線
       }
     }
-    // 限制同時 3 條，避免一次炸出過多請求
-    Promise.all(Array.from({ length: Math.min(3, toPrefetch.length) }, worker))
+    // 只開一條背景請求，優先權最低，不跟前景搶頻寬
+    worker()
     return () => { cancelled = true }
   }, [files, year, month, loadJournal])
 
@@ -423,6 +432,7 @@ export default function HistoryPage() {
     )
 
     setSaving(true)
+    prefetchPaused.current = true
     try {
       // 日誌檔與履歷亮點檔互不依賴，平行寫入
       await Promise.all([
@@ -432,7 +442,7 @@ export default function HistoryPage() {
       refresh() // 背景把真正的檔案清單換回來，不擋畫面
     } catch (e) {
       alert(`儲存失敗，內容還沒真的存進 Google Drive：${e.message}\n請重新整理後再試一次。`)
-    } finally { setSaving(false) }
+    } finally { setSaving(false); prefetchPaused.current = false }
   }
 
   async function selectDate(date) {
@@ -446,6 +456,9 @@ export default function HistoryPage() {
     setEditing(false)
     setCalOpen(false)
 
+    // 標記這是目前最新的一次點擊，等一下請求回來時要核對還是不是這次點的
+    latestRequestRef.current = date
+
     // 有快取就先顯示舊內容，不用空白轉圈，背景再抓新的靜默更新
     const cached = getCache(`entry_${date}`)
     if (cached != null) {
@@ -456,12 +469,23 @@ export default function HistoryPage() {
       setLoading(true)
     }
 
+    prefetchPaused.current = true
     try {
       const md = await loadJournal(date)
+      // 使用者點擊當下這通請求還沒回來，就已經又點了別的日期 → 這筆是過期回應，丟掉不套用
+      if (latestRequestRef.current !== date) return
       setContent(md)
       setParsed(parseJournalMd(md))
-    } catch (e) { console.error(e) }
-    finally { setLoading(false) }
+    } catch (e) {
+      if (latestRequestRef.current !== date) return
+      console.error(e)
+    } finally {
+      // 只有還是最新這筆才解除 loading／解除讓路，避免過期的請求把新請求的狀態蓋掉
+      if (latestRequestRef.current === date) {
+        setLoading(false)
+        prefetchPaused.current = false
+      }
+    }
   }
 
   async function handleSave() {
@@ -478,6 +502,7 @@ export default function HistoryPage() {
     sessionStorage.removeItem('draft_content')
 
     setSaving(true)
+    prefetchPaused.current = true
     try {
       // 日誌檔與履歷亮點檔互不依賴，平行寫入
       await Promise.all([
@@ -486,7 +511,7 @@ export default function HistoryPage() {
       ])
     } catch (e) {
       alert(`儲存失敗，內容還沒真的存進 Google Drive：${e.message}\n請重新編輯後再試一次。`)
-    } finally { setSaving(false) }
+    } finally { setSaving(false); prefetchPaused.current = false }
   }
 
   async function handleDelete() {
