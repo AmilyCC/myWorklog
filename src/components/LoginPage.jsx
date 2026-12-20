@@ -4,16 +4,16 @@ export default function LoginPage() {
   const { login, authError } = useAuth()
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-slate-100">
-      <div className="bg-white rounded-2xl shadow-lg p-10 flex flex-col items-center gap-6 w-96">
-        <img src="/logo.png" alt="logo" className="w-20 h-20 object-contain" />
+    <div className="min-h-screen flex items-center justify-center bg-paper px-4">
+      <div className="card p-8 sm:p-10 flex flex-col items-center gap-6 w-full max-w-sm">
+        <img src="/logo.png" alt="logo" className="w-24 h-24 rounded-full object-cover ring-4 ring-paper shadow-card" />
         <div className="text-center">
-          <h1 className="text-xl font-bold text-slate-800 whitespace-nowrap">Amily エミリー的工作日誌</h1>
-          <p className="text-slate-400 text-sm mt-1">記錄每天的工作成果</p>
+          <h1 className="font-serif text-xl font-bold text-ink">Amily エミリー的工作日誌</h1>
+          <p className="text-ink-faint text-sm mt-1">記錄每天的工作成果</p>
         </div>
         <button
           onClick={login}
-          className="w-full flex items-center justify-center gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3 text-slate-700 font-medium hover:bg-primary-50 hover:border-primary-300 transition shadow-sm"
+          className="w-full flex items-center justify-center gap-3 bg-white border border-line rounded-xl px-4 py-3 text-ink font-medium hover:bg-primary-50 hover:border-primary-300 transition"
         >
           <svg width="20" height="20" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -28,7 +28,7 @@ export default function LoginPage() {
             錯誤：{authError}
           </p>
         )}
-        <p className="text-xs text-slate-400 text-center">日誌將儲存於你的 Google Drive</p>
+        <p className="text-xs text-ink-faint text-center">日誌將儲存於你的 Google Drive</p>
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { GOOGLE_CLIENT_ID, DRIVE_SCOPE } from '../config'
+import { DEMO } from '../demo'
 
 const AuthContext = createContext(null)
 const TOKEN_KEY  = 'gd_access_token'
@@ -67,7 +68,23 @@ async function fetchUserInfo(accessToken) {
   return r.json()
 }
 
+const DEMO_USER = { name: '示範模式', email: 'demo@example.com', picture: '' }
+
+// 示範模式：不碰 Google，直接給假的登入狀態
+const DEMO_AUTH = {
+    token: 'demo', user: DEMO_USER, authError: null, justRefreshed: false,
+    login() {}, logout() {}, reauth() {}, ensureToken: async () => 'demo',
+}
+
+function DemoAuthProvider({ children }) {
+  return <AuthContext.Provider value={DEMO_AUTH}>{children}</AuthContext.Provider>
+}
+
 export function AuthProvider({ children }) {
+  return DEMO ? <DemoAuthProvider>{children}</DemoAuthProvider> : <GoogleAuthProvider>{children}</GoogleAuthProvider>
+}
+
+function GoogleAuthProvider({ children }) {
   const [token, setToken]         = useState(() => loadSavedToken())
   const [user, setUser]           = useState(() => loadUserInfo())
   const [authError, setAuthError] = useState(null)
@@ -176,7 +193,7 @@ export function AuthProvider({ children }) {
 
   if (initializing) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-slate-100">
+      <div className="min-h-screen flex items-center justify-center bg-paper">
         <div className="w-8 h-8 border-2 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
       </div>
     )

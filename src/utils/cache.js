@@ -1,7 +1,10 @@
 // 簡易 localStorage 快取工具
 // 用途：畫面先用上次抓到的舊資料立即顯示，背景再打 API 拿新資料靜默更新
 // （stale-while-revalidate），避免每次都要等 Google Drive API 回應才有畫面。
-const PREFIX = 'pmj_cache_'
+import { DEMO } from '../demo'
+
+// 示範模式用另一組 key，假資料不會混進真的快取
+const PREFIX = DEMO ? 'pmj_demo_' : 'pmj_cache_'
 
 export function getCache(key) {
   try {

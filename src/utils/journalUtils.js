@@ -1,6 +1,24 @@
-import { HIGHLIGHT_CATEGORIES } from '../config'
+// 日誌 Markdown 的格式定義：網站與 MCP 伺服器共用這一份，兩邊寫出來的檔案才會一致。
+// 這個檔案不能 import 任何瀏覽器專用或 React 的東西。
 
-export const toDateStr = (d = new Date()) => d.toISOString().split('T')[0]
+const pad = (n) => String(n).padStart(2, '0')
+
+// 用本地時區算日期（toISOString 是 UTC，台灣早上 8 點前會變成前一天）
+export const toDateStr = (d = new Date()) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+export const parseDateStr = (s) => {
+  const [y, m, d] = s.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+export const addDays = (dateStr, n) => {
+  const d = parseDateStr(dateStr)
+  d.setDate(d.getDate() + n)
+  return toDateStr(d)
+}
+
+export const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 export const journalFilename = (date) => `工作日誌_${date}.md`
 
@@ -20,39 +38,38 @@ export function fromChineseDate(cnDate) {
   return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
 }
 
-export function parseRelativeDate(text) {
-  const t = text.trim()
-  if (t === '今天') return toDateStr()
-  if (t === '昨天') {
-    const d = new Date(); d.setDate(d.getDate() - 1); return toDateStr(d)
-  }
-  if (t === '前天') {
-    const d = new Date(); d.setDate(d.getDate() - 2); return toDateStr(d)
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t
-  const m = t.match(/(\d{1,2})\/(\d{1,2})/)
-  if (m) {
-    const year = new Date().getFullYear()
-    return `${year}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
-  }
-  return null
+// 一筆工作紀錄的寫法是「[分類] 內容」，分類可省略
+export function splitEntry(entry) {
+  const m = entry.match(/^\[(.+?)\]\s*([\s\S]*)$/)
+  return m ? { category: m[1].trim(), text: m[2].trim() } : { category: '', text: entry.trim() }
 }
 
-export function buildJournalMd(date, entries, highlights, tags) {
+export function joinEntry({ category, text }) {
+  const t = oneLine(text)
+  const c = (category || '').trim()
+  return c ? `[${c}] ${t}` : t
+}
+
+// 每筆紀錄在檔案裡只能佔一行
+const oneLine = (s) => (s || '').replace(/\s*\n+\s*/g, ' ').trim()
+// 亮點用「|」分隔欄位，內容裡的半形直線要換掉才不會被切錯
+const field = (s) => oneLine(s).replace(/\|/g, '｜')
+
+export function buildJournalMd(date, entries, highlights = [], tags = []) {
   let md = `# 工作日誌 ${date}\n\n`
   md += `## 今日工作紀錄\n`
-  entries.forEach(e => { md += `- ${e}\n` })
+  entries.map(oneLine).filter(Boolean).forEach(e => { md += `- ${e}\n` })
 
-  if (highlights.length > 0) {
-    md += `\n## 履歷亮點故事\n`
-    highlights.forEach(h => {
-      md += `- 問題：${h.problem} | 解法：${h.solution} | 成效：${h.result} [分類:${h.category}]\n`
+  md += `\n## 履歷亮點故事\n`
+  highlights
+    .filter(h => h.problem?.trim() || h.solution?.trim() || h.result?.trim())
+    .forEach(h => {
+      md += `- 問題：${field(h.problem)} | 解法：${field(h.solution)} | 成效：${field(h.result)} [分類:${(h.category || '其他').trim()}]\n`
     })
-  }
 
-  if (tags.length > 0) {
-    md += `\n## 關鍵字標籤\n${tags.join('、')}\n`
-  }
+  md += `\n## 關鍵字標籤\n`
+  const cleanTags = [...new Set(tags.map(t => t.trim()).filter(Boolean))]
+  if (cleanTags.length > 0) md += `${cleanTags.join('、')}\n`
 
   return md
 }
@@ -64,17 +81,19 @@ export function parseJournalMd(content) {
   const lines = content.split('\n')
   let section = ''
 
-  for (const line of lines) {
+  for (const raw of lines) {
+    const line = raw.trimEnd()
     if (line.startsWith('## 今日工作紀錄')) { section = 'entries'; continue }
     if (line.startsWith('## 履歷亮點故事')) { section = 'highlights'; continue }
     if (line.startsWith('## 關鍵字標籤')) { section = 'tags'; continue }
     if (line.startsWith('#')) { section = ''; continue }
 
     if (section === 'entries' && line.startsWith('- ')) {
-      result.entries.push(line.slice(2).trim())
+      const text = line.slice(2).trim()
+      if (text) result.entries.push(text)
     }
     if (section === 'highlights' && line.startsWith('- ')) {
-      const m = line.match(/問題：(.+?)\s*\|\s*解法：(.+?)\s*\|\s*成效：(.+?)(?:\s*\[分類:(.+?)\])?$/)
+      const m = line.match(/問題：(.*?)\s*\|\s*解法：(.*?)\s*\|\s*成效：(.*?)(?:\s*\[分類:(.+?)\])?$/)
       if (m) result.highlights.push({
         problem: m[1].trim(),
         solution: m[2].trim(),
@@ -83,11 +102,32 @@ export function parseJournalMd(content) {
       })
     }
     if (section === 'tags' && line.trim()) {
-      result.tags = line.split('、').map(t => t.trim()).filter(Boolean)
+      result.tags.push(...line.split(/[、,，]/).map(t => t.trim()).filter(Boolean))
     }
   }
+  result.tags = [...new Set(result.tags)]
 
   return result
+}
+
+// 檔案裡有沒有表單編輯器看不懂的內容（自由段落、巢狀清單、其他標題…）。
+// 有的話用表單存檔會把那些內容弄丟，所以要改用 Markdown 模式編輯。
+export function hasUnparsedContent(content, date) {
+  if (!content?.trim()) return false
+  const p = parseJournalMd(content)
+  const rebuilt = buildJournalMd(date, p.entries, p.highlights, p.tags)
+  const norm = (s) => s.split('\n').map(l => l.trim()).filter(Boolean)
+    .filter(l => !/^# /.test(l)) // 第一行標題不比對（日期寫法可能不同）
+    .join('\n')
+  return norm(content) !== norm(rebuilt)
+}
+
+// 在既有日誌後面加一筆紀錄；分類會順便補進標籤。content 為空時建立新日誌。
+export function appendEntryToMd(content, date, entry) {
+  const p = parseJournalMd(content || '')
+  const { category } = splitEntry(entry)
+  const tags = category && !p.tags.includes(category) ? [...p.tags, category] : p.tags
+  return buildJournalMd(date, [...p.entries, entry], p.highlights, tags)
 }
 
 // 亮點匯整.md 格式：每筆亮點一個 ## 分類 block，用 --- 分隔
@@ -97,9 +137,9 @@ export function buildHighlightsMd(allHighlights) {
   for (const h of allHighlights) {
     md += `## ${h.category || '其他'}\n`
     md += `日期：${toChineseDate(h.date)}\n`
-    md += `問題：${h.problem}\n`
-    md += `解法：${h.solution}\n`
-    md += `成效：${h.result}\n`
+    md += `問題：${oneLine(h.problem)}\n`
+    md += `解法：${oneLine(h.solution)}\n`
+    md += `成效：${oneLine(h.result)}\n`
     md += `---\n`
   }
   return md
@@ -131,10 +171,10 @@ export function parseHighlightsMd(content) {
   return highlights
 }
 
-export function extractTags(entries) {
-  const stopWords = new Set(['的', '了', '在', '是', '有', '和', '與', '或', '到', '從', '對', '為', '這', '那', '我', '他', '她', '它', '今天', '明天'])
-  const words = entries.join(' ').match(/[一-鿿]{2,4}|[A-Z][a-z]+|[A-Z]{2,}/g) || []
-  const freq = {}
-  words.forEach(w => { if (!stopWords.has(w)) freq[w] = (freq[w] || 0) + 1 })
-  return Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w]) => w)
+// 把某一天的亮點合併進亮點匯整：先拿掉那天原有的，再放進新的，依日期新到舊
+export function mergeDayHighlights(existing, date, dayHighlights) {
+  return [
+    ...existing.filter(h => h.date !== date),
+    ...dayHighlights.map(h => ({ ...h, date })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
 }

@@ -110,8 +110,8 @@ export async function saveFile(token, folderId, name, content, existingId = null
   form.append('media', new Blob([content], { type: 'text/markdown; charset=utf-8' }))
 
   const url = existingId
-    ? `${UPLOAD_API}/files/${existingId}?uploadType=multipart`
-    : `${UPLOAD_API}/files?uploadType=multipart`
+    ? `${UPLOAD_API}/files/${existingId}?uploadType=multipart&fields=id,name,modifiedTime`
+    : `${UPLOAD_API}/files?uploadType=multipart&fields=id,name,modifiedTime`
 
   const res = await req(url, { method: existingId ? 'PATCH' : 'POST', body: form }, token)
   return res.json()
